@@ -650,9 +650,9 @@ def _detect_loop(detector, bq, tk, em, source, stats, cut_tv: float, vr=None, fi
 
 class _RawPart:
 
-    def __init__(self, dst: Path):
+    def __init__(self, dst: Path, append: bool = False):
         self.dst = Path(dst)
-        self.stdin = open(self.dst, "wb")
+        self.stdin = open(self.dst, "ab" if append else "wb")
 
     def new_files(self) -> list[Path]:
         return []
@@ -911,6 +911,7 @@ def _restore_once(
     original: str | Path | None = None,
     frame_range: tuple[int, int] | None = None,
     part: bool = False,
+    append_part: bool = False,
     subtitles: str | Path | None = None,
     patch: str | Path | None = None,
 ) -> RemasterResult:
@@ -1035,7 +1036,7 @@ def _restore_once(
         cap = int(cfg.bitrate * 1e6)
     logger.info(f"encode: source {(input_bitrate or 0) / 1e6:.2f} Mbps -> cap {cap / 1e6 if cap else None} Mbps")
     dst.parent.mkdir(parents=True, exist_ok=True)
-    mux = _RawPart(dst) if part else LiveMuxer(
+    mux = _RawPart(dst, append=append_part) if part else LiveMuxer(
         src, dst, fps, n_out / fps, live_dir=Path(live_dir) if live_dir else None, ffmpeg=ffmpeg,
         sar=info.get("sar"), size=(frames.hw[1], frames.hw[0]), rotation=info.get("rotation", 0), codec=cfg.codec,
         subtitles=subtitles, comment=output_comment(made_with(cfg, weights_dir)),

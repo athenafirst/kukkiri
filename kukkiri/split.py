@@ -235,6 +235,14 @@ def run_parts(job: Path, parts: list[int], weights_dir: Path, ffmpeg: str = "ffm
             continue
 
         a, b = meta["parts"][i]
+        ckpt = job / f"part{i:03d}.ckpt"
+        try:
+            x = int(json.loads(ckpt.read_text())["frame"])
+        except (OSError, ValueError, KeyError):
+            x = a
+        if not out.exists() or out.stat().st_size == 0 or not a < x < b:
+            x = a
+        resumed = x > a
         want = len(range(-(-a // meta["stride"]) * meta["stride"], b, meta["stride"]))
         passes = []
 
@@ -244,13 +252,14 @@ def run_parts(job: Path, parts: list[int], weights_dir: Path, ffmpeg: str = "ffm
                 health.write_json({"part": i, "done": int(want * ev.pct / 100), "early": True})
             elif ev.stage == "remaster":
                 health.write_json({"part": i, "done": int(want * min(ev.pct, 100.0) / 100) if passes else ev.frames_done})
+                ckpt.write_text(json.dumps({"frame": a + int(ev.frames_done)}))
 
         health.forward = lambda line, i=i: health.write_json({"part": i, "health": f"part {i + 1} of {len(meta['parts'])}: {line}"})
 
         try:
             r = _remaster_once(meta["readable"], out, weights_dir, config=cfg, threshold=meta["identity"]["threshold"],
-                               ffmpeg=ffmpeg, progress=progress, frame_range=(a, b), part=True,
-                               original=meta["cap_source"])
+                               ffmpeg=ffmpeg, progress=progress, frame_range=(x, b), part=True,
+                               append_part=resumed, original=meta["cap_source"])
             if r.frames != want and not _short_end_ok(r.frames, want, i, meta):
                 raise SourceTruncated(r.frames, want, meta["fps"])
         except SourceTruncated as e:
@@ -454,6 +463,7 @@ def _split_once(src, dst, weights_dir, cfg, gpus, part_minutes, threshold, ffmpe
     done = {i: n_out(*bounds[i]) for i in range(len(bounds)) if whole(i)}
     for i in set(range(len(bounds))) - set(done):
         (job / f"part{i:03d}.json").unlink(missing_ok=True)
+        (job / f"part{i:03d}.ckpt").unlink(missing_ok=True)
         for stale in (part_path(job, i, cfg.codec), part_path(job, i, cfg.codec).with_suffix(f".{cfg.codec}.tmp")):
             stale.unlink(missing_ok=True)
     todo = [i for i in range(len(bounds)) if i not in done]
